@@ -97,7 +97,11 @@ Pushes here must be made over SSH. `GITHUB_TOKEN` cannot write to
   Nox workflow's refusal of matrix sessions marked default and of a sanity
   ignore file not carried forward to the newest ansible-core, the
   Automation Hub token refresh (including that the token never reaches curl's
-  command line), and resuming a release from its tag.
+  command line), resuming a release from its tag, and installing a
+  collection's `galaxy.yml` dependencies beside its checkout for the coverage
+  and docs jobs (ansible-test never installs collection dependencies), and
+  outside it for the nox extra job (antsibull-docs cannot copy the ones
+  antsibull-nox caches in the git-ignored `.nox/`).
   `tests/test_harness.py` pins that shell choice.
 - **The collection contract** in `tests/contract/`. Every file these workflows
   commit to a collection must pass that collection's own CI, which the step
