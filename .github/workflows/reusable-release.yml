@@ -217,6 +217,49 @@ jobs:
         run: |
           sed -i -E "s/^version:.*/version: ${VERSION}/" galaxy.yml
 
+      # antsibull-changelog runs ansible-doc on the collection's plugins, whose
+      # docs can use doc fragments from its galaxy.yml dependencies. Install
+      # them outside the checkout, so the release commit cannot pick them up,
+      # and name them in ANSIBLE_COLLECTIONS_PATH.
+      - name: Install collection dependencies
+        id: collection-deps
+        if: steps.secrets.outputs.configured == 'true' && steps.ver.outputs.release == 'true'
+        run: |
+          python - <<'PY'
+          import os
+          import pathlib
+          import shutil
+          import subprocess
+          import sys
+
+          import yaml
+
+          with open("galaxy.yml", encoding="utf-8") as f:
+              deps = (yaml.safe_load(f) or {}).get("dependencies") or {}
+          if not deps:
+              print("galaxy.yml declares no collection dependencies.")
+              sys.exit(0)
+          specs = [
+              name if str(spec).strip() in ("", "*") else f"{name}:{spec}"
+              for name, spec in deps.items()
+          ]
+          temp = pathlib.Path(os.environ["RUNNER_TEMP"])
+          collections = temp / "collection-deps"
+          ansible_galaxy = shutil.which("ansible-galaxy")
+          if ansible_galaxy is None:
+              venv = temp / "collection-deps-venv"
+              subprocess.run([sys.executable, "-m", "venv", str(venv)], check=True)
+              subprocess.run([str(venv / "bin" / "python"), "-m", "pip", "install", "--quiet", "ansible-core"], check=True)
+              ansible_galaxy = str(venv / "bin" / "ansible-galaxy")
+          print("Installing collection dependencies:", " ".join(specs))
+          subprocess.run(
+              [ansible_galaxy, "collection", "install", "-p", str(collections), *specs],
+              check=True,
+          )
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as f:
+              f.write(f"ANSIBLE_COLLECTIONS_PATH={collections}\n")
+          PY
+
       - name: Generate changelog for the release
         id: changelog
         if: steps.secrets.outputs.configured == 'true' && steps.ver.outputs.release == 'true'
