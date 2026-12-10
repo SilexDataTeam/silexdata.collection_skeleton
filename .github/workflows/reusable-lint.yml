@@ -44,5 +44,49 @@ jobs:
       - name: Install pre-commit
         run: python -m pip install pre-commit
 
+      # The antsibull-docs hook resolves doc fragments and modules from the
+      # collection's galaxy.yml dependencies, which pre-commit does not
+      # install. Install them outside the checkout, because antsibull-docs
+      # copies only git-tracked files from a collection inside a git work
+      # tree, and name them in ANSIBLE_COLLECTIONS_PATH. pre-commit brings
+      # PyYAML.
+      - name: Install collection dependencies
+        id: collection-deps
+        run: |
+          python - <<'PY'
+          import os
+          import pathlib
+          import shutil
+          import subprocess
+          import sys
+
+          import yaml
+
+          with open("galaxy.yml", encoding="utf-8") as f:
+              deps = (yaml.safe_load(f) or {}).get("dependencies") or {}
+          if not deps:
+              print("galaxy.yml declares no collection dependencies.")
+              sys.exit(0)
+          specs = [
+              name if str(spec).strip() in ("", "*") else f"{name}:{spec}"
+              for name, spec in deps.items()
+          ]
+          temp = pathlib.Path(os.environ["RUNNER_TEMP"])
+          collections = temp / "collection-deps"
+          ansible_galaxy = shutil.which("ansible-galaxy")
+          if ansible_galaxy is None:
+              venv = temp / "collection-deps-venv"
+              subprocess.run([sys.executable, "-m", "venv", str(venv)], check=True)
+              subprocess.run([str(venv / "bin" / "python"), "-m", "pip", "install", "--quiet", "ansible-core"], check=True)
+              ansible_galaxy = str(venv / "bin" / "ansible-galaxy")
+          print("Installing collection dependencies:", " ".join(specs))
+          subprocess.run(
+              [ansible_galaxy, "collection", "install", "-p", str(collections), *specs],
+              check=True,
+          )
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as f:
+              f.write(f"ANSIBLE_COLLECTIONS_PATH={collections}\n")
+          PY
+
       - name: Run pre-commit on all files
         run: pre-commit run --all-files --show-diff-on-failure

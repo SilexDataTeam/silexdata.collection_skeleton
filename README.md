@@ -100,8 +100,9 @@ Pushes here must be made over SSH. `GITHUB_TOKEN` cannot write to
   command line), resuming a release from its tag, and installing a
   collection's `galaxy.yml` dependencies beside its checkout for the coverage
   and docs jobs (ansible-test never installs collection dependencies), and
-  outside it for the nox extra job (antsibull-docs cannot copy the ones
-  antsibull-nox caches in the git-ignored `.nox/`).
+  outside it for the nox extra job and the lint job's antsibull-docs hook
+  (antsibull-docs cannot copy a dependency from inside a git work tree, such
+  as the ones antsibull-nox caches in the git-ignored `.nox/`).
   `tests/test_harness.py` pins that shell choice.
 - **The collection contract** in `tests/contract/`. Every file these workflows
   commit to a collection must pass that collection's own CI, which the step
