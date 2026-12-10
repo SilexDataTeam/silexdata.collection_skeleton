@@ -147,6 +147,33 @@ jobs:
       - name: Install ansible-core ${{ matrix.ansible }}
         run: python -m pip install "ansible-core~=${{ matrix.ansible }}.0"
 
+      # ansible-test never installs collection dependencies, so galaxy.yml's
+      # are installed beside the checkout, in the same ansible_collections
+      # tree. A collection without dependencies installs nothing.
+      - name: Install collection dependencies
+        id: collection-deps
+        working-directory: ansible_collections/${{ needs.detect.outputs.namespace }}/${{ needs.detect.outputs.name }}
+        run: |
+          python - <<'PY'
+          import subprocess
+          import yaml
+
+          with open("galaxy.yml", encoding="utf-8") as f:
+              deps = (yaml.safe_load(f) or {}).get("dependencies") or {}
+          if not deps:
+              print("galaxy.yml declares no collection dependencies.")
+          else:
+              specs = [
+                  name if str(spec).strip() in ("", "*") else f"{name}:{spec}"
+                  for name, spec in deps.items()
+              ]
+              print("Installing collection dependencies:", " ".join(specs))
+              subprocess.run(
+                  ["ansible-galaxy", "collection", "install", "-p", "../../..", *specs],
+                  check=True,
+              )
+          PY
+
       - name: Display Ansible Test Version
         working-directory: ansible_collections/${{ needs.detect.outputs.namespace }}/${{ needs.detect.outputs.name }}
         run: ansible-test --version
