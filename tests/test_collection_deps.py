@@ -133,16 +133,22 @@ def test_nox_dependencies_install_outside_the_checkout(tmp_path):
     assert github_env == f"ANSIBLE_COLLECTIONS_PATH={temp / 'collection-deps'}\n"
 
 
-def run_lint_step(step, tmp_path, dependencies):
-    """Run reusable-lint.yml's install step from the checkout's root."""
+TEMP_STEPS = [
+    ("reusable-lint.yml", "pre-commit"),
+    ("reusable-release.yml", "release"),
+]
+
+
+def run_temp_step(step, tmp_path, workflow, job, dependencies):
+    """Run a job's install step, which installs under RUNNER_TEMP, from the checkout's root."""
     runner, log = fake_ansible_galaxy(tmp_path)
     github_env = tmp_path / "github.env"
     github_env.write_text("")
     temp = tmp_path / "runner-temp"
     temp.mkdir()
     result = step(
-        "reusable-lint.yml",
-        "pre-commit",
+        workflow,
+        job,
         "collection-deps",
         {},
         cwd=collection(tmp_path, dependencies),
@@ -151,22 +157,25 @@ def run_lint_step(step, tmp_path, dependencies):
     return result, log, github_env.read_text(), temp
 
 
+@pytest.mark.parametrize(("workflow", "job"), TEMP_STEPS)
 @pytest.mark.parametrize("dependencies", ["{}", "", "null"])
-def test_lint_no_dependencies_installs_nothing(step, tmp_path, dependencies):
-    result, log, github_env, _temp = run_lint_step(step, tmp_path, dependencies)
+def test_temp_no_dependencies_installs_nothing(step, tmp_path, workflow, job, dependencies):
+    result, log, github_env, _temp = run_temp_step(step, tmp_path, workflow, job, dependencies)
     assert result.returncode == 0, result.stdout
     assert "no collection dependencies" in result.stdout
     assert not log.exists()
     assert github_env == ""
 
 
-def test_lint_dependencies_install_outside_the_checkout(step, tmp_path):
-    result, log, github_env, temp = run_lint_step(
-        step, tmp_path, "{ansible.hub: '>=1.1.0', community.general: '*'}"
+@pytest.mark.parametrize(("workflow", "job"), TEMP_STEPS)
+def test_temp_dependencies_install_outside_the_checkout(step, tmp_path, workflow, job):
+    result, log, github_env, temp = run_temp_step(
+        step, tmp_path, workflow, job, "{ansible.hub: '>=1.1.0', community.general: '*'}"
     )
     assert result.returncode == 0, result.stdout
-    # Outside the git checkout, so antsibull-docs copies their files; and
-    # named in ANSIBLE_COLLECTIONS_PATH, so its hook finds them.
+    # Outside the git checkout, so antsibull-docs copies their files and a
+    # release commit cannot include them; named in ANSIBLE_COLLECTIONS_PATH,
+    # so ansible-doc finds them.
     assert log.read_text().splitlines() == [
         "collection",
         "install",
