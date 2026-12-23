@@ -318,7 +318,7 @@ jobs:
       # generally available), so this links to main's deployed report
       # rather than a per-PR one.
       - name: Add Coverage PR Comment
-        uses: marocchino/sticky-pull-request-comment@v3
+        uses: marocchino/sticky-pull-request-comment@v4
         if: github.event_name == 'pull_request'
         with:
           message: |
