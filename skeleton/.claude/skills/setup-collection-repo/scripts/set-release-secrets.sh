@@ -2,18 +2,18 @@
 # SPDX-FileCopyrightText: Silex Data Solutions
 # SPDX-License-Identifier: Apache-2.0
 #
-# Store RELEASE_TOKEN and GALAXY_API_KEY as repository secrets for OWNER/REPO
-# without either value ever appearing on a command line, in any output, in
-# shell history or in a file.
+# Store GALAXY_API_KEY as a repository secret for OWNER/REPO without its value
+# ever appearing on a command line, in any output, in shell history or in a file.
 #
-# Each value is read from the environment variable of the same name if set;
-# otherwise, when run from a terminal, it is prompted for with echo off.
-# Values leave this script only through the stdin of `gh secret set`, and the
-# release token is validated through the GH_TOKEN environment variable of a
-# single `gh` call, and the Galaxy key as an HTTP header curl reads from stdin -
-# never as a command-line argument, which any user on the machine could read
-# from the process list. `printf` is a shell builtin, so piping from it spawns
-# no process carrying the value either.
+# It is the only release secret: the release pushes as a GitHub App that has no
+# private key (see `configure-repo.sh release-app`).
+#
+# The value is read from the environment variable of the same name if set;
+# otherwise, when run from a terminal, it is prompted for with echo off. It
+# leaves this script only through the stdin of `gh secret set`, and as an HTTP
+# header curl reads from stdin - never as a command-line argument, which any
+# user on the machine could read from the process list. `printf` is a shell
+# builtin, so piping from it spawns no process carrying the value either.
 #
 # Usage: bash set-release-secrets.sh OWNER/REPO
 set -euo pipefail
@@ -54,17 +54,7 @@ MSG
   exit 1
 }
 
-obtain RELEASE_TOKEN
 obtain GALAXY_API_KEY
-
-# Who the release token acts as. The login itself is not secret, and it is
-# needed for the branch-protection bypass (configure-repo.sh protect).
-release_login=$(GH_TOKEN="$RELEASE_TOKEN" gh api user --jq .login) ||
-  die "GitHub rejected RELEASE_TOKEN (expired, revoked or mistyped)"
-can_push=$(GH_TOKEN="$RELEASE_TOKEN" gh api "repos/${repo}" --jq .permissions.push) ||
-  die "RELEASE_TOKEN (acting as ${release_login}) cannot see ${repo}"
-[ "$can_push" = "true" ] ||
-  die "${release_login} has no push access to ${repo}; the release workflow pushes its release commit and tag"
 
 # GALAXY_API_KEY must be a galaxy.ansible.com API token: the release publishes
 # there, and a Red Hat Automation Hub (SSO) token is rejected with 401 only at
@@ -87,17 +77,10 @@ if [ -f galaxy.yml ]; then
   esac
 fi
 
-# The secrets are written with the operator's gh login, not the token.
-printf '%s' "$RELEASE_TOKEN" | gh secret set RELEASE_TOKEN --repo "$repo"
 printf '%s' "$GALAXY_API_KEY" | gh secret set GALAXY_API_KEY --repo "$repo"
-RELEASE_TOKEN=
 GALAXY_API_KEY=
 
 echo
-echo "RELEASE_TOKEN acts as: ${release_login}"
 echo "GALAXY_API_KEY acts as Galaxy user: ${galaxy_login}"
-echo "Next: bash configure-repo.sh protect ${repo} ${release_login}"
-echo
-echo "Note: push access above is ${release_login}'s own role on the repo. For a"
-echo "fine-grained token, also confirm the token itself grants Contents: read and write."
-echo "If you exported either value in your shell, run 'unset RELEASE_TOKEN GALAXY_API_KEY'."
+echo "Next: bash configure-repo.sh release-app ${repo}"
+echo "If you exported the value in your shell, run 'unset GALAXY_API_KEY'."

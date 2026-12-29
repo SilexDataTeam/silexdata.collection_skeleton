@@ -103,15 +103,20 @@ collection-specific guidance there - as are `antsibull-nox.toml`,
 
 ## Secrets
 
-Only the release path needs secrets. Everything else runs on the automatic
-`GITHUB_TOKEN`. Both are optional: until both are configured, the release
+Only the release path needs configuration. Everything else runs on the automatic
+`GITHUB_TOKEN`. Both settings are optional: until both exist, the release
 workflow skips with a notice rather than failing. Set them with
-`/setup-collection-repo`, which never exposes the values.
+`/setup-collection-repo`, which never exposes the secret.
 
-| Secret | Needed by | Why |
+| Setting | Needed by | Why |
 |---|---|---|
-| `RELEASE_TOKEN` | `release.yml` | pushes the release commit/tag past branch protection |
-| `GALAXY_API_KEY` | `release.yml` | publishes to Ansible Galaxy |
+| `RELEASE_APP_CLIENT_ID` (variable) | `release.yml` | names the GitHub App that pushes the release commit/tag past branch protection |
+| `GALAXY_API_KEY` (secret) | `release.yml` | publishes to Ansible Galaxy |
+
+The app, `silex-collection-release`, has no private key. It trusts exactly
+`.github/workflows/release.yml` on `main`, started by a push or by hand, and
+calling `reusable-release.yml@v1`. Renaming that file, changing its triggers or
+moving to `@v2` needs a matching change to the app's policy first.
 
 ## A constraint worth knowing
 

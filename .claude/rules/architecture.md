@@ -242,7 +242,7 @@ automatable with `GITHUB_TOKEN`:
   and nothing is released below 1.0.0: only a `major_changes` fragment cuts the
   first release, which is exactly 1.0.0. Starting at 1.0.0 would have made the
   first release 1.1.0.
-- The release secrets are optional. The `secrets` context is not available in
+- The release credentials are optional. The `secrets` context is not available in
   `if:`, so their presence is exposed through `env` and a step output, and the
   job skips with a notice rather than failing when either is missing.
 
@@ -259,8 +259,8 @@ constraints:
   output, or into shell history.
 - `protect` builds the same ruleset as this repo's (1 approving review by
   default, no direct pushes, admins may bypass only inside a PR), plus one
-  `User` bypass in `always` mode for the account that owns `RELEASE_TOKEN`, so
-  the release workflow can push its release commit and tag. See "Ruleset
+  `Integration` bypass in `always` mode for the `silex-collection-release` app,
+  so the release workflow can push its release commit and tag. See "Ruleset
   bypass actors" for what GitHub does and does not accept.
 - `lock-checks` refuses to require a check that has not been seen passing,
   because a required check that never reports blocks every PR.
@@ -325,9 +325,33 @@ Established on silexdata.cyberark and throwaway probe rulesets, not from docs:
 - **A `RepositoryRole` bypass in `pull_request` mode blocks the role's direct
   pushes and branch deletion** (verified with an admin), while letting it merge
   a PR past unmet requirements.
-- Untested alternatives that would avoid bypassing a person: a deploy key
-  (rulesets have a deploy-key bypass category) with the release pushing over
-  SSH, or an org-installed GitHub App as an `Integration` bypass.
+- **The release uses an org-installed GitHub App as an `Integration` bypass**, so
+  that no person can push to a default branch directly. See "The release app".
+  From GitHub's docs, not yet proven by a release made this way. A deploy key would be another way (rulesets have a
+  deploy-key bypass category); it is untested here.
+
+## The release app
+
+`silex-collection-release` is a private app owned by the organization, with only
+`Contents: write`, installed on the collection repos. It has no private key:
+`release.yml` signs in with its GitHub Actions OIDC token (workload federation,
+in public preview since 2026-12-18), and the app checks that token against its
+policies.
+
+- **One policy per collection**, at most 10 per app. A policy trusts one
+  repository, workflow file and branch, matched on `workflow_ref`: the *caller*,
+  never the reusable workflow. Each also requires `job_workflow_ref` to be
+  `reusable-release.yml@refs/tags/v1`, so other code in the caller's repo cannot
+  sign in. That makes the `v1` tag security-critical: whoever can move it can
+  act as the app.
+- **Releases run on `push`, not on a closed PR**, so the branch the policy
+  checks is always `main`. The release's own push starts the workflow again,
+  which finds no fragments left and does nothing.
+- **The caller must grant `id-token: write`; the reusable workflow must not ask
+  for it.** Asking for more than the caller grants stops the run from starting.
+- **Any step of a job with `id-token: write` can sign in as the app**, so the
+  job that installs `galaxy.yml` dependencies does not have it. See
+  `reusable-release.yml`.
 
 ## Why Dependabot can rewrite workflow files and our workflows cannot
 

@@ -38,8 +38,8 @@ This repository does **three** things at once:
    own files with the collection's.
 4. Clone the repository over SSH and run **`/setup-collection-repo`** in Claude
    Code. It removes the two template-only workflows (see
-   [Leftover files](#leftover-files)), stores the release secrets without
-   exposing them, enables GitHub Pages, and protects the default branch. The
+   [Leftover files](#leftover-files)), sets up release publishing
+   without exposing its secret, enables GitHub Pages, and protects the default branch. The
    cleanup push is also what starts the collection's **first CI run**:
    bootstrap's own commit is pushed with `GITHUB_TOKEN`, and those pushes do not
    trigger workflows.
@@ -50,7 +50,7 @@ This repository does **three** things at once:
 Nothing is published to Galaxy until you choose to. The collection starts at
 0.0.1, merges below 1.0.0 only accumulate changelog fragments, and the first
 release, exactly 1.0.0, is cut by merging a PR that carries a `major_changes`
-fragment. Until the release secrets are configured, the Release workflow skips
+fragment. Until release publishing is configured, the Release workflow skips
 with a notice.
 
 Nothing else needs a secret: lint, tests, coverage and docs all run on the
