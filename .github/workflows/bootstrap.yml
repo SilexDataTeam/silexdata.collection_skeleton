@@ -248,7 +248,7 @@ jobs:
             echo
             echo "   (Or leave them, and start CI from the Actions tab: Lint, Nox, Coverage and"
             echo "   Docs all support **Run workflow**.)"
-            echo "2. Add the \`RELEASE_TOKEN\` and \`GALAXY_API_KEY\` repository secrets (needed only to cut a release)."
+            echo "2. Set up release publishing: the \`GALAXY_API_KEY\` secret and the release app (needed only to cut a release)."
             echo "3. Enable GitHub Pages (Settings -> Pages -> Source: GitHub Actions)."
             echo "4. Fill in the TODO markers in \`README.md\`, \`antsibull-nox.toml\` and the integration targets."
           } >> "$GITHUB_STEP_SUMMARY"

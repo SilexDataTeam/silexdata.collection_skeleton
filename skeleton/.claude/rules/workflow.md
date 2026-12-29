@@ -20,8 +20,8 @@ Source of truth: `silexdata.collection_skeleton`. Change it there, not here.
 5. Merge only when every required check has passed. Do not bypass them.
 
 **Never push directly to the default branch.** Branch protection enforces this
-once `/setup-collection-repo` has run. The only exception is the release
-identity (the owner of `RELEASE_TOKEN`), which the release workflow uses to push
+once `/setup-collection-repo` has run. The only exception is the
+`silex-collection-release` GitHub App, which the release workflow uses to push
 its release commit and tag.
 
 ## What a merge triggers
@@ -47,15 +47,16 @@ major_changes:
   - Initial release.
 ```
 
-Until the `RELEASE_TOKEN` and `GALAXY_API_KEY` secrets are configured, the
-release workflow skips with a notice instead of publishing.
+Until the `RELEASE_APP_CLIENT_ID` variable and the `GALAXY_API_KEY` secret are
+configured, the release workflow skips with a notice instead of publishing.
 
 ## Resuming a failed release
 
 Once the release commit and tag are pushed, re-running the job cannot finish
 it: the fragments were consumed into the changelog, so it would find nothing to
 release. Instead, fix the cause (a bad `GALAXY_API_KEY`, say), then open
-Actions > **Release** > **Run workflow** and enter the tag. It builds from the
+Actions > **Release** > **Run workflow**, keep the branch as `main` (the release
+app trusts no other) and enter the tag. It builds from the
 tag, publishes to Galaxy only if that version is not there yet, and creates
 the GitHub release only if it is missing - so it is safe to run again. A
 release that fails before the tag is pushed pushes nothing: re-run the failed
@@ -66,6 +67,6 @@ the tag to resume with.
 
 After the **Bootstrap collection** workflow has run, clone the repository over
 SSH and run `/setup-collection-repo` in Claude Code. It removes the
-template-only workflows, stores the release secrets without exposing them,
+template-only workflows, sets up release publishing without exposing its secret,
 enables GitHub Pages and protects the default branch. After the first PR's CI
 has passed, it also locks in the required checks.

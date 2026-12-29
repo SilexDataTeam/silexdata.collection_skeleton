@@ -3,9 +3,9 @@ name: setup-collection-repo
 description: >-
   One-time GitHub setup for a silexdata.* collection repository after the
   Bootstrap collection workflow has run - removes the template-only workflows,
-  stores the release secrets without exposing them, enables GitHub Pages, lets
+  sets up release publishing without exposing its secret, enables GitHub Pages, lets
   the skeleton sync open its PRs, protects the default branch, and later locks in
-  the required CI checks. Also used to rotate RELEASE_TOKEN or GALAXY_API_KEY.
+  the required CI checks. Also used to rotate GALAXY_API_KEY.
 disable-model-invocation: true
 argument-hint: "[OWNER/REPO]"
 ---
@@ -68,20 +68,15 @@ an SSH push is not subject to that. This push is also what starts the
 collection's first CI run - bootstrap's own commit did not, because pushes made
 with `GITHUB_TOKEN` do not trigger workflows.
 
-## 2. Release secrets
+## 2. Release publishing
 
 ```sh
 bash "${CLAUDE_SKILL_DIR}/scripts/set-release-secrets.sh" OWNER/REPO
+bash "${CLAUDE_SKILL_DIR}/scripts/configure-repo.sh" release-app OWNER/REPO
 ```
 
-Follow the secrets rules above. The script checks the token works and has push
-access before storing anything, then prints `RELEASE_TOKEN acts as: <login>` -
-note that login for step 4.
+The first stores the only release secret. Follow the secrets rules above.
 
-- `RELEASE_TOKEN` - a personal access token whose owner has push access to the
-  repository. Fine-grained: Contents read and write on this repository. Classic:
-  `repo`. The release workflow uses it to push the release commit and tag past
-  branch protection.
 - `GALAXY_API_KEY` - a **galaxy.ansible.com** API token (Collections > API
   token management there) with rights to the namespace. Not a Red Hat
   Automation Hub token: Galaxy rejects those with `401`, and only at publish
@@ -90,7 +85,18 @@ note that login for step 4.
   the Galaxy UI invalidates the old one, so update this secret everywhere it
   is used when that happens.
 
-This step can be deferred: until both secrets exist, the Release workflow skips
+The second saves the client ID of the `silex-collection-release` GitHub App,
+which is not a secret, as the `RELEASE_APP_CLIENT_ID` variable. The release
+workflow signs in as that app to push the release commit and tag past branch
+protection. It uses GitHub's workload federation, so there is no private key to
+store or rotate: the app trusts this repository's `release.yml` on `main`.
+
+That trust, and the app's installation on this repository, are set in the app's
+own settings, by an organization owner or a manager of the app. The script
+prints the exact values. Give them to the user, and do not continue as if they
+were done until the user confirms it.
+
+This step can be deferred: until both are configured, the Release workflow skips
 with a notice rather than failing. Nothing is published below 1.0.0 in any case.
 
 ## 3. GitHub Pages
@@ -116,27 +122,25 @@ to select **Approve workflows to run** on it before its checks report.
 ## 4. Protect the default branch
 
 ```sh
-bash "${CLAUDE_SKILL_DIR}/scripts/configure-repo.sh" protect OWNER/REPO RELEASE_LOGIN [APPROVALS]
+bash "${CLAUDE_SKILL_DIR}/scripts/configure-repo.sh" protect OWNER/REPO [APPROVALS]
 ```
 
 Creates a ruleset requiring a pull request with 1 approving review (pass
 APPROVALS to change it), and forbidding direct pushes, force-pushes and
 deletion. Two bypasses, nothing broader:
 
-- `RELEASE_LOGIN`, the owner of `RELEASE_TOKEN`, may push directly, for the
-  release workflow's release commit and tag. GitHub checks the token's owner,
-  not the `github-actions[bot]` name on the commit, so this is a bypass for that
-  account as a whole: tell the user it can also push to the default branch
-  without a PR.
+- The `silex-collection-release` app may push directly, for the release
+  workflow's release commit and tag. No person gets this.
 - Repository admins may bypass, but only inside a PR - for example to merge
   their own PR, which they cannot approve themselves. They cannot push directly.
 
 Re-running it updates the ruleset and keeps any required checks already locked
-in. Adding a bypass is a permission grant: confirm `RELEASE_LOGIN` with the user
-before running it. If step 2 was deferred, ask the user which account will own
-`RELEASE_TOKEN`, and re-run this step if that changes. Do **not** substitute a
-broader bypass without the user deciding to. The built-in GitHub Actions
-identity cannot be used instead: GitHub rejects it as a bypass actor.
+in, but resets the bypasses to these two. On a repository set up before the
+release app, that removes the direct-push bypass of the person who owned its
+`RELEASE_TOKEN`. Adding a bypass is a permission grant: confirm it with the user
+before running this. Do **not** substitute a broader bypass without the user
+deciding to. The built-in GitHub Actions identity cannot be used instead: GitHub
+rejects it as a bypass actor.
 
 ## 5. Lock in the required checks - after the first PR's CI has passed
 
@@ -155,6 +159,7 @@ reported blocks every PR.
 bash "${CLAUDE_SKILL_DIR}/scripts/configure-repo.sh" status OWNER/REPO
 ```
 
-## Rotating a secret
+## Rotating the Galaxy key
 
-Run step 2 again. If the token's owner changes, re-run step 4 with the new login.
+Run `set-release-secrets.sh` from step 2 again. The release app has no secret to
+rotate.

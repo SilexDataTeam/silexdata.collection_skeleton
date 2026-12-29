@@ -8,12 +8,16 @@
 # Usage:
 #   bash configure-repo.sh pages       OWNER/REPO
 #   bash configure-repo.sh actions-prs OWNER/REPO
-#   bash configure-repo.sh protect     OWNER/REPO RELEASE_LOGIN [APPROVALS]
+#   bash configure-repo.sh release-app OWNER/REPO
+#   bash configure-repo.sh protect     OWNER/REPO [APPROVALS]
 #   bash configure-repo.sh lock-checks OWNER/REPO PR_NUMBER
 #   bash configure-repo.sh status      OWNER/REPO
 set -euo pipefail
 
 RULESET_NAME="protect-default-branch"
+
+# The organization's private GitHub App that the Release workflow signs in as.
+RELEASE_APP="silex-collection-release"
 
 # The fixed-name checks the ruleset requires. Each is "<caller job id> /
 # <reusable job name>" and deliberately excludes matrix legs, whose names
@@ -35,7 +39,7 @@ die() {
   exit 1
 }
 usage() {
-  sed -n '8,13p' "$0" >&2
+  sed -n '8,14p' "$0" >&2
   exit 2
 }
 
@@ -106,10 +110,39 @@ cmd_actions_prs() {
   fi
 }
 
-cmd_protect() {
-  local repo="$1" login="$2" approvals="${3:-1}" actor_id rid existing body
+# Points the Release workflow at the release app. The client ID is not a secret.
+# What the app trusts and where it is installed can only be changed in its own
+# settings, so say what those must be.
+cmd_release_app() {
+  local repo="$1" client_id
   require_admin "$repo"
-  actor_id=$(gh api "users/${login}" --jq .id) || die "no GitHub user '${login}'"
+  client_id=$(gh api "apps/${RELEASE_APP}" --jq .client_id) ||
+    die "cannot read the GitHub App '${RELEASE_APP}' with your gh login"
+  gh variable set RELEASE_APP_CLIENT_ID --repo "$repo" --body "$client_id"
+  cat <<MSG
+RELEASE_APP_CLIENT_ID set to ${client_id} on ${repo}.
+
+An organization owner or a manager of the app must also, at
+https://github.com/organizations/${repo%%/*}/settings/apps/${RELEASE_APP}
+
+1. Install App: add ${repo}.
+2. Credentials > Workload federation > New policy:
+     Repository:    ${repo}
+     Branch:        main
+     Workflow file: .github/workflows/release.yml
+     Events:        push and workflow_dispatch only
+     Extra claim:   job_workflow_ref =
+       SilexDataTeam/silexdata.collection_skeleton/.github/workflows/reusable-release.yml@refs/tags/v1
+
+An app can hold at most 10 policies, one per repository.
+MSG
+}
+
+cmd_protect() {
+  local repo="$1" approvals="${2:-1}" actor_id rid existing body
+  require_admin "$repo"
+  actor_id=$(gh api "apps/${RELEASE_APP}" --jq .id) ||
+    die "cannot read the GitHub App '${RELEASE_APP}' with your gh login"
   rid=$(existing_ruleset_id "$repo")
   existing='{}'
   if [ -n "$rid" ]; then
@@ -127,14 +160,13 @@ print(json.dumps({
     "target": "branch",
     "enforcement": "active",
     "conditions": {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}},
-    # Only the release identity may push straight to the default branch: the
-    # release workflow pushes its release commit and tag with RELEASE_TOKEN,
-    # and GitHub checks the token's owner, not the commit's github-actions[bot]
-    # author. Admins may bypass only inside a PR (e.g. to merge past a stuck
+    # Only the release app may push straight to the default branch: the release
+    # workflow pushes its release commit and tag as the app, and GitHub checks
+    # that, not the commit's github-actions[bot] author. Admins may bypass only inside a PR (e.g. to merge past a stuck
     # check); they cannot push directly.
     "bypass_actors": [
         {"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "pull_request"},
-        {"actor_id": int(os.environ["ACTOR_ID"]), "actor_type": "User", "bypass_mode": "always"},
+        {"actor_id": int(os.environ["ACTOR_ID"]), "actor_type": "Integration", "bypass_mode": "always"},
     ],
     "rules": [
         {"type": "deletion"},
@@ -158,7 +190,7 @@ PY
     echo "Created ruleset '${RULESET_NAME}' on ${repo}."
   fi
   echo "The default branch now requires a PR (${approvals} approvals). Nobody may push to it directly"
-  echo "except ${login}, for releases; admins may bypass only inside a PR."
+  echo "except the ${RELEASE_APP} app, for releases; admins may bypass only inside a PR."
   echo "Required checks are added separately, once they have reported: configure-repo.sh lock-checks"
 }
 
@@ -219,6 +251,7 @@ cmd_status() {
   local repo="$1" rid
   echo "Secrets (names only):"
   gh secret list --repo "$repo" | sed 's/^/  /' || true
+  echo "Release app client ID: $(gh variable get RELEASE_APP_CLIENT_ID --repo "$repo" 2>/dev/null || echo "not set")"
   local build
   build=$(pages_build_type "$repo")
   echo "Pages: ${build:-not enabled}"
@@ -240,7 +273,8 @@ shift
 case "$sub" in
 pages) [ $# -eq 1 ] || usage; cmd_pages "$@" ;;
 actions-prs) [ $# -eq 1 ] || usage; cmd_actions_prs "$@" ;;
-protect) [ $# -ge 2 ] || usage; cmd_protect "$@" ;;
+release-app) [ $# -eq 1 ] || usage; cmd_release_app "$@" ;;
+protect) [ $# -le 2 ] || usage; cmd_protect "$@" ;;
 lock-checks) [ $# -eq 2 ] || usage; cmd_lock_checks "$@" ;;
 status) [ $# -eq 1 ] || usage; cmd_status "$@" ;;
 *) usage ;;
