@@ -6,22 +6,29 @@ import pytest
 
 
 @pytest.mark.parametrize(
-    ("token", "api_key", "configured"),
+    ("app", "token", "api_key", "configured"),
     [
-        ("true", "true", "true"),
-        ("true", "false", "false"),
-        ("false", "true", "false"),
-        ("false", "false", "false"),
+        ("true", "false", "true", "true"),
+        ("false", "true", "true", "true"),
+        ("true", "true", "true", "true"),
+        ("false", "false", "true", "false"),
+        ("true", "false", "false", "false"),
+        ("false", "true", "false", "false"),
+        ("false", "false", "false", "false"),
     ],
 )
-def test_release_is_skipped_unless_both_secrets_are_set(
-    step, token, api_key, configured
+def test_release_is_skipped_unless_it_can_push_and_publish(
+    step, app, token, api_key, configured
 ):
     result = step(
         "reusable-release.yml",
-        "release",
+        "plan",
         "secrets",
-        {"HAS_RELEASE_TOKEN": token, "HAS_GALAXY_API_KEY": api_key},
+        {
+            "HAS_RELEASE_APP": app,
+            "HAS_RELEASE_TOKEN": token,
+            "HAS_GALAXY_API_KEY": api_key,
+        },
     )
     assert result.returncode == 0
     assert result.outputs["configured"] == configured
@@ -72,7 +79,7 @@ def collection(tmp_path, version, fragments):
 )
 def test_next_version(step, tmp_path, version, fragments, expected):
     cwd = collection(tmp_path / "coll", version, fragments)
-    result = step("reusable-release.yml", "release", "ver", {}, cwd=cwd)
+    result = step("reusable-release.yml", "plan", "ver", {}, cwd=cwd)
     assert result.returncode == 0, result.stdout
     if expected is None:
         assert result.outputs["release"] == "false"

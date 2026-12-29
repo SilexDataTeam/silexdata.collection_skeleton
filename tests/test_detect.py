@@ -67,7 +67,7 @@ def test_namespace_and_name_come_from_galaxy_yml(step, tmp_path, workflow):
     (tmp_path / "galaxy.yml").write_text(
         "---\n# name: not-this-one\nnamespace: silexdata\nname: cyberark\nversion: 0.0.1\n"
     )
-    job = "release" if workflow == "reusable-release.yml" else "detect"
+    job = "plan" if workflow == "reusable-release.yml" else "detect"
     result = step(workflow, job, "galaxy", {}, cwd=tmp_path)
     assert result.returncode == 0, result.stdout
     assert result.outputs["namespace"] == "silexdata"

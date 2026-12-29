@@ -78,6 +78,11 @@ Cut a new major (`v2`) instead of moving `v1` when a change is breaking for
 callers — a new required input, a removed output, or different default
 behaviour. Collection repos pin `@v1`, and Dependabot raises the bump.
 
+A called workflow cannot hold more permissions than its caller grants: asking
+for one the caller lacks stops the run before any job starts. So a new
+permission is breaking if it is written into a `reusable-*.yml`. Inherit it
+instead, as `reusable-release.yml`'s `release` job does with `id-token: write`.
+
 Pushes here must be made over SSH. `GITHUB_TOKEN` cannot write to
 `.github/workflows/`, so no workflow can maintain this branch on your behalf.
 
@@ -90,7 +95,7 @@ Pushes here must be made over SSH. `GITHUB_TOKEN` cannot write to
   from its workflow by step `id` and run against fixtures under the shell the
   runner would use: `bash -e` when `shell:` is unset, `bash -eo pipefail`
   only for an explicit `shell: bash`. They cover the ansible-core floor and
-  coverage matrix, the release version and pre-1.0 hold, the release-secrets
+  coverage matrix, the release version and pre-1.0 hold, the release-credentials
   skip, the changelog-fragment check, the badge thresholds, the
   service-unavailable warning, the `Nox result` / `Coverage result` gates,
   the skeleton sync's manifest-driven mirror, sync branch and sync PR, the
@@ -104,6 +109,10 @@ Pushes here must be made over SSH. `GITHUB_TOKEN` cannot write to
   the release job's changelog (antsibull-docs cannot copy a dependency from
   inside a git work tree, such as the ones antsibull-nox caches in the
   git-ignored `.nox/`, and a release commit must not include them).
+  They also check that the release keeps dependency code away from its
+  credentials: only the `changelog` job installs dependencies, it has no
+  secrets, and the `release` job refuses a patch from it that touches anything
+  but the changelog.
   `tests/test_harness.py` pins that shell choice.
 - **The collection contract** in `tests/contract/`. Every file these workflows
   commit to a collection must pass that collection's own CI, which the step

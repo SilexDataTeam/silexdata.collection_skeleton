@@ -135,7 +135,7 @@ def test_nox_dependencies_install_outside_the_checkout(tmp_path):
 
 TEMP_STEPS = [
     ("reusable-lint.yml", "pre-commit"),
-    ("reusable-release.yml", "release"),
+    ("reusable-release.yml", "changelog"),
 ]
 
 
