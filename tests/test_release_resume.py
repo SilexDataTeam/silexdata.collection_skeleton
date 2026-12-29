@@ -42,13 +42,13 @@ def test_a_release_tag_can_be_resumed(step, tagged, version_line):
     (tagged / "galaxy.yml").write_text(
         f"namespace: silexdata\nname: cyberark\n{version_line}\n"
     )
-    result = step(WORKFLOW, "release", "resume", {"TAG": "1.0.0"}, cwd=tagged)
+    result = step(WORKFLOW, "plan", "resume", {"TAG": "1.0.0"}, cwd=tagged)
     assert result.returncode == 0, result.stdout
     assert result.outputs == {"release": "true", "version": "1.0.0"}
 
 
 def test_a_missing_tag_cannot_be_resumed(step, tagged):
-    result = step(WORKFLOW, "release", "resume", {"TAG": "9.9.9"}, cwd=tagged)
+    result = step(WORKFLOW, "plan", "resume", {"TAG": "9.9.9"}, cwd=tagged)
     assert result.returncode != 0
     assert "no tag 9.9.9" in result.annotations("error")[0]
     assert "release" not in result.outputs
@@ -56,7 +56,7 @@ def test_a_missing_tag_cannot_be_resumed(step, tagged):
 
 def test_a_tag_whose_galaxy_version_differs_is_not_a_release_tag(step, tagged):
     git(tagged, "tag", "v1")
-    result = step(WORKFLOW, "release", "resume", {"TAG": "v1"}, cwd=tagged)
+    result = step(WORKFLOW, "plan", "resume", {"TAG": "v1"}, cwd=tagged)
     assert result.returncode != 0
     assert "not a release tag" in result.annotations("error")[0]
 
@@ -196,3 +196,5 @@ def test_an_incomplete_release_says_which_tag_to_resume(step):
     result = step(WORKFLOW, "release", "resume-hint", {"TAG": "1.0.0"})
     errors = result.annotations("error")
     assert errors and "tag 1.0.0" in errors[0] and "Actions tab" in errors[0]
+    # The release app trusts only runs started from the default branch.
+    assert "on the default branch" in errors[0]

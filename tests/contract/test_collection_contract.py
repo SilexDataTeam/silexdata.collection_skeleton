@@ -207,13 +207,13 @@ def test_the_release_output_passes_the_collections_ci(
     git(collection, "add", "-A")
     git(collection, "commit", "--quiet", "-m", "feat: cut the first release")
 
-    ver = step("reusable-release.yml", "release", "ver", {}, cwd=collection)
+    ver = step("reusable-release.yml", "plan", "ver", {}, cwd=collection)
     assert ver.returncode == 0, ver.stdout
     assert ver.outputs["version"] == "1.0.0"
-    for step_id in ("bump", "changelog"):
+    for job, step_id in (("changelog", "changelog"), ("release", "bump")):
         result = step(
             "reusable-release.yml",
-            "release",
+            job,
             step_id,
             {"VERSION": "1.0.0"},
             cwd=collection,

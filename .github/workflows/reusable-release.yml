@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 name: Reusable Release
 
-# When a PR is merged into the default branch, cut a release: derive the next
+# On a push to the default branch (a merged PR), cut a release: derive the next
 # semver version from the pending changelog fragments, generate the changelog,
 # bump galaxy.yml, push the release commit + tag, then build and publish the
 # collection to Ansible Galaxy.
@@ -19,8 +19,8 @@ name: Reusable Release
 # fragments filed before 1.0.0 do not trigger it - nothing has shipped for
 # them to break. From 1.0.0 on, ordinary semver applies.
 #
-# Until both secrets below are configured, the job is skipped with a notice
-# rather than failing, so a new repository's merges are not marked red before
+# Until the credentials below are configured, the release is skipped with a
+# notice rather than failing, so a new repository's merges are not marked red before
 # anyone has chosen to enable publishing.
 #
 # Resuming: once the release commit and tag are pushed, the remaining steps are
@@ -35,15 +35,29 @@ name: Reusable Release
 #   jobs:
 #     release:
 #       uses: SilexDataTeam/silexdata.collection_skeleton/.github/workflows/reusable-release.yml@v1
+#       permissions:
+#         contents: read
+#         id-token: write
 #       with:
 #         resume-tag: ${{ inputs.tag }}
+#         release-app-client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
 #       secrets: inherit
 #
-# Required caller secrets:
-#   RELEASE_TOKEN  - PAT (or deploy key) allowed to push to the protected
-#                    default branch. Used by actions/checkout for the release
-#                    push/tag, and as GH_TOKEN for `gh release create`.
-#   GALAXY_API_KEY - Ansible Galaxy API key for the collection's namespace.
+# Credentials:
+#   release-app-client-id - Client ID of the GitHub App that pushes the release
+#                           commit and tag past branch protection and creates
+#                           the GitHub release. It signs in with workload
+#                           federation, so there is no private key: the app
+#                           needs a policy trusting the caller's release.yml on
+#                           its default branch, for push and workflow_dispatch.
+#   RELEASE_TOKEN         - Fallback for a caller that passes no client ID: a
+#                           PAT allowed to push to the protected default branch.
+#   GALAXY_API_KEY        - Ansible Galaxy API key for the collection's namespace.
+#
+# Jobs are split by what they can reach. Any step of a job with
+# `id-token: write` can sign in as the app, so `changelog`, which installs and
+# loads the collection's dependencies, runs without it and without secrets.
+# It hands `release` a patch, which may only touch the changelog.
 on:
   workflow_call:
     inputs:
@@ -51,6 +65,13 @@ on:
         description: >-
           An existing release tag to finish publishing from (workflow_dispatch
           only). Empty for a normal release on merge.
+        required: false
+        type: string
+        default: ""
+      release-app-client-id:
+        description: >-
+          Client ID of the GitHub App that pushes the release. Empty to use
+          RELEASE_TOKEN instead.
         required: false
         type: string
         default: ""
@@ -63,24 +84,34 @@ on:
       # Optional on purpose: absence means "publishing not enabled yet", and
       # the job skips with a notice instead of failing.
       RELEASE_TOKEN:
-        description: PAT allowed to push to the protected default branch.
+        description: PAT allowed to push to the protected default branch, if no app is used.
         required: false
       GALAXY_API_KEY:
         description: Ansible Galaxy API key for the collection's namespace.
         required: false
 
-permissions:
-  contents: read
-
+# No workflow-level `permissions`: `release` must inherit the caller's. Asking
+# here for `id-token: write` would stop every caller that does not grant it from
+# starting at all. The other jobs restrict themselves.
 jobs:
-  release:
-    name: Release on merge to default branch
+  plan:
+    name: Decide whether to release
     if: >-
+      (github.event_name == 'push' &&
+       github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) ||
       (github.event_name == 'pull_request' &&
        github.event.pull_request.merged == true &&
        github.event.pull_request.base.ref == github.event.repository.default_branch) ||
       (github.event_name == 'workflow_dispatch' && inputs.resume-tag != '')
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      release: ${{ steps.ver.outputs.release || steps.resume.outputs.release }}
+      version: ${{ steps.ver.outputs.version || steps.resume.outputs.version }}
+      namespace: ${{ steps.galaxy.outputs.namespace }}
+      name: ${{ steps.galaxy.outputs.name }}
+      sha: ${{ steps.commit.outputs.sha }}
     steps:
       # The secrets context is not available in `if:` conditions, so it is
       # exposed as booleans through env and turned into a step output that the
@@ -89,15 +120,16 @@ jobs:
       - name: Check release secrets are configured
         id: secrets
         env:
+          HAS_RELEASE_APP: ${{ inputs.release-app-client-id != '' }}
           HAS_RELEASE_TOKEN: ${{ secrets.RELEASE_TOKEN != '' }}
           HAS_GALAXY_API_KEY: ${{ secrets.GALAXY_API_KEY != '' }}
         run: |
-          if [ "$HAS_RELEASE_TOKEN" = "true" ] && [ "$HAS_GALAXY_API_KEY" = "true" ]; then
+          if [ "$HAS_GALAXY_API_KEY" = "true" ] && { [ "$HAS_RELEASE_APP" = "true" ] || [ "$HAS_RELEASE_TOKEN" = "true" ]; }; then
             echo "configured=true" >> "$GITHUB_OUTPUT"
           else
             echo "configured=false" >> "$GITHUB_OUTPUT"
-            echo "::notice title=Release skipped::RELEASE_TOKEN and/or GALAXY_API_KEY are not configured; publishing is not enabled."
-            echo "To enable it, run the setup-collection-repo Claude skill, or add both repository secrets by hand."
+            echo "::notice title=Release skipped::The release app (or RELEASE_TOKEN) and/or GALAXY_API_KEY are not configured; publishing is not enabled."
+            echo "To enable it, run the setup-collection-repo Claude skill, or configure them by hand."
           fi
 
       - name: Check out the default branch, or the tag being resumed
@@ -106,7 +138,14 @@ jobs:
         with:
           ref: ${{ inputs.resume-tag || github.event.repository.default_branch }}
           fetch-depth: 0
-          token: ${{ secrets.RELEASE_TOKEN }}
+          persist-credentials: false
+
+      # The other jobs check out this commit, so a merge landing meanwhile
+      # cannot slip unplanned changes into the release.
+      - name: Record the commit being released
+        if: steps.secrets.outputs.configured == 'true'
+        id: commit
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Set up Python
         if: steps.secrets.outputs.configured == 'true'
@@ -114,9 +153,9 @@ jobs:
         with:
           python-version: ${{ inputs.python-version }}
 
-      - name: Install release tooling
+      - name: Install PyYAML
         if: steps.secrets.outputs.configured == 'true'
-        run: python -m pip install antsibull-changelog ansible-core pyyaml
+        run: python -m pip install pyyaml
 
       - name: Read namespace/name from galaxy.yml
         if: steps.secrets.outputs.configured == 'true'
@@ -209,13 +248,27 @@ jobs:
           REASON: ${{ steps.ver.outputs.reason }}
         run: echo "::notice title=No release::${REASON}"
 
-      - name: Bump galaxy.yml version
-        id: bump
-        if: steps.secrets.outputs.configured == 'true' && steps.ver.outputs.release == 'true'
-        env:
-          VERSION: ${{ steps.ver.outputs.version }}
-        run: |
-          sed -i -E "s/^version:.*/version: ${VERSION}/" galaxy.yml
+  changelog:
+    name: Generate the changelog
+    needs: plan
+    if: needs.plan.outputs.release == 'true' && inputs.resume-tag == ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Check out the commit being released
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: ${{ inputs.python-version }}
+
+      - name: Install release tooling
+        run: python -m pip install antsibull-changelog ansible-core pyyaml
 
       # antsibull-changelog runs ansible-doc on the collection's plugins, whose
       # docs can use doc fragments from its galaxy.yml dependencies. Install
@@ -223,7 +276,6 @@ jobs:
       # and name them in ANSIBLE_COLLECTIONS_PATH.
       - name: Install collection dependencies
         id: collection-deps
-        if: steps.secrets.outputs.configured == 'true' && steps.ver.outputs.release == 'true'
         run: |
           python - <<'PY'
           import os
@@ -262,22 +314,107 @@ jobs:
 
       - name: Generate changelog for the release
         id: changelog
-        if: steps.secrets.outputs.configured == 'true' && steps.ver.outputs.release == 'true'
         env:
-          VERSION: ${{ steps.ver.outputs.version }}
+          VERSION: ${{ needs.plan.outputs.version }}
         run: antsibull-changelog release --version "${VERSION}"
 
+      # A patch rather than the files, so removed fragments are carried too.
+      - name: Save the changelog as a patch
+        id: save-changelog
+        run: |
+          git add -A CHANGELOG.md changelogs/
+          git diff --cached --binary > "${RUNNER_TEMP}/changelog.patch"
+
+      - name: Upload the changelog patch
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-changelog
+          path: ${{ runner.temp }}/changelog.patch
+          if-no-files-found: error
+          retention-days: 1
+
+  release:
+    name: Release on merge to default branch
+    needs:
+      - plan
+      - changelog
+    # `changelog` is skipped when resuming, which would skip this job too.
+    if: >-
+      !cancelled() && needs.plan.outputs.release == 'true' &&
+      (needs.changelog.result == 'success' ||
+       (needs.changelog.result == 'skipped' && inputs.resume-tag != ''))
+    runs-on: ubuntu-latest
+    # No `permissions`: inherits `id-token: write` from callers that grant it.
+    # Never install or load a collection dependency in this job.
+    steps:
+      - name: Check out the commit being released
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: ${{ inputs.python-version }}
+
+      - name: Install release tooling
+        run: python -m pip install ansible-core
+
+      - name: Download the changelog patch
+        if: inputs.resume-tag == ''
+        uses: actions/download-artifact@v8
+        with:
+          name: release-changelog
+          path: ${{ runner.temp }}/release-changelog
+
+      # The patch comes from a job that ran dependency code, so refuse anything
+      # but regular files belonging to the changelog.
+      - name: Apply the changelog patch
+        id: apply-changelog
+        if: inputs.resume-tag == ''
+        run: |
+          git apply --index "${RUNNER_TEMP}/release-changelog/changelog.patch"
+          unexpected=$(git diff --cached --raw --no-renames |
+            awk -F'\t' '{ split($1, f, " ") }
+              $2 !~ /^(CHANGELOG\.md$|changelogs\/)/ || f[2] !~ /^(000000|100644)$/ { print $2 }')
+          if [ -n "$unexpected" ]; then
+            echo "::error title=Unexpected release changes::The changelog patch may only change regular files in CHANGELOG.md and changelogs/, but it also changes: ${unexpected//$'\n'/, }"
+            exit 1
+          fi
+
+      - name: Bump galaxy.yml version
+        id: bump
+        if: inputs.resume-tag == ''
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          sed -i -E "s/^version:.*/version: ${VERSION}/" galaxy.yml
+
+      # Scoped to this repository, whatever else the app is installed on, and
+      # revoked when the job ends.
+      - name: Sign in as the release app
+        id: app
+        if: inputs.release-app-client-id != ''
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ inputs.release-app-client-id }}
+          permission-contents: write
+
       - name: Commit, push, and tag the release
-        if: steps.secrets.outputs.configured == 'true' && steps.ver.outputs.release == 'true'
+        if: inputs.resume-tag == ''
         id: tag
         env:
-          VERSION: ${{ steps.ver.outputs.version }}
+          GH_TOKEN: ${{ steps.app.outputs.token || secrets.RELEASE_TOKEN }}
+          VERSION: ${{ needs.plan.outputs.version }}
           BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A galaxy.yml CHANGELOG.md changelogs/
           git commit -m "chore(release): ${VERSION}"
+          gh auth setup-git
           git push origin "HEAD:${BRANCH}"
           git tag "${VERSION}"
           git push origin "${VERSION}"
@@ -286,7 +423,6 @@ jobs:
       # The tarball name is derived from galaxy.yml rather than hardcoded, so
       # this workflow is reusable across every collection in the org.
       - name: Build the collection
-        if: steps.ver.outputs.release == 'true' || steps.resume.outputs.release == 'true'
         run: ansible-galaxy collection build --output-path dist --force
 
       # Safe to repeat: skipped when Galaxy already has this version. The token
@@ -294,12 +430,11 @@ jobs:
       # environment, never on a command line where every process on the runner
       # could read it.
       - name: Publish to Ansible Galaxy
-        if: steps.ver.outputs.release == 'true' || steps.resume.outputs.release == 'true'
         id: publish
         env:
-          VERSION: ${{ steps.ver.outputs.version || steps.resume.outputs.version }}
-          NAMESPACE: ${{ steps.galaxy.outputs.namespace }}
-          NAME: ${{ steps.galaxy.outputs.name }}
+          VERSION: ${{ needs.plan.outputs.version }}
+          NAMESPACE: ${{ needs.plan.outputs.namespace }}
+          NAME: ${{ needs.plan.outputs.name }}
           GALAXY_URL: https://galaxy.ansible.com/
           ANSIBLE_GALAXY_SERVER_LIST: release_galaxy
           ANSIBLE_GALAXY_SERVER_RELEASE_GALAXY_URL: https://galaxy.ansible.com/
@@ -324,13 +459,12 @@ jobs:
 
       # Safe to repeat: skipped when the release already exists.
       - name: Create GitHub release
-        if: steps.ver.outputs.release == 'true' || steps.resume.outputs.release == 'true'
         id: gh-release
         env:
-          GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
-          VERSION: ${{ steps.ver.outputs.version || steps.resume.outputs.version }}
-          NAMESPACE: ${{ steps.galaxy.outputs.namespace }}
-          NAME: ${{ steps.galaxy.outputs.name }}
+          GH_TOKEN: ${{ steps.app.outputs.token || secrets.RELEASE_TOKEN }}
+          VERSION: ${{ needs.plan.outputs.version }}
+          NAMESPACE: ${{ needs.plan.outputs.namespace }}
+          NAME: ${{ needs.plan.outputs.name }}
         run: |
           if gh release view "${VERSION}" >/dev/null 2>&1; then
             echo "::notice title=Release exists::GitHub release ${VERSION} already exists; skipping."
@@ -350,4 +484,4 @@ jobs:
         env:
           TAG: ${{ steps.tag.outputs.tag || inputs.resume-tag }}
         run: |
-          echo "::error title=Release ${TAG} incomplete::The ${TAG} commit and tag are pushed, but publishing did not finish. Fix the cause, then run this workflow from the Actions tab with tag ${TAG}: it skips whatever already succeeded."
+          echo "::error title=Release ${TAG} incomplete::The ${TAG} commit and tag are pushed, but publishing did not finish. Fix the cause, then run this workflow from the Actions tab, on the default branch, with tag ${TAG}: it skips whatever already succeeded."
