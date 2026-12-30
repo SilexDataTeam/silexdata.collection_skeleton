@@ -18,7 +18,7 @@ min_version = "4.2"
 
 [tool.tox-ansible]
 # Uncomment to skip specific ansible-core or Python versions, e.g.:
-# skip = ["2.14", "devel"]
+# skip = ["2.16", "devel"]
 
 [tool.ruff]
 line-length = 160
