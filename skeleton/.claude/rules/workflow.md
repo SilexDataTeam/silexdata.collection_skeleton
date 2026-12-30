@@ -15,9 +15,12 @@ Source of truth: `silexdata.collection_skeleton`. Change it there, not here.
 2. Commit with Conventional Commit messages.
 3. Add or extend a changelog fragment under `changelogs/fragments/` - the
    Changelog check fails a PR without one.
-4. Push the branch and open a PR: `git push -u origin HEAD`, then
+4. Run `/code-review` on the changes before every push to the remote, whether
+   or not a PR is open. Fix what it finds, or tell the user why not, before
+   pushing.
+5. Push the branch and open a PR: `git push -u origin HEAD`, then
    `gh pr create`.
-5. Merge only when every required check has passed. Do not bypass them.
+6. Merge only when every required check has passed. Do not bypass them.
 
 **Never push directly to the default branch.** Branch protection enforces this
 once `/setup-collection-repo` has run. The only exception is the
