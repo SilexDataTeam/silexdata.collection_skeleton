@@ -91,6 +91,11 @@ from a local clone works where automation cannot.
 - **Editing `skeleton/`?** Run the local verification below; `collection init`
   failures are destructive (a templating error `rmtree`s the output directory).
 
+## Before you push
+
+Run `/code-review` on the changes before every push to the remote, whether or
+not a PR is open. Fix what it finds, or tell the user why not, before pushing.
+
 ## Local verification
 
 ```sh
